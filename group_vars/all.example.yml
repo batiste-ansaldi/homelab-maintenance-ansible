@@ -18,6 +18,9 @@ pbs_names_outside_inventory:
   pve-b:
     "204": vm-siem-01
     "205": ct-semaphore-01
+# Check the Proxmox API TLS certificate? Default false (self-signed certificates are common
+# in a homelab). Set to true once the API presents a certificate your CA trusts.
+pve_validate_certs: false
 # Alert thresholds
 backup_max_age_hours: 30
 # Synced copies (namespaces from-*): the 04:xx sync can run before the day's

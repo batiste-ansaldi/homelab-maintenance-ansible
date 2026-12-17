@@ -27,7 +27,7 @@
         api_user: "{{ pve_token_user }}"
         api_token_id: "{{ pve_token_id }}"
         api_token_secret: "{{ pve_secret }}"
-        validate_certs: false
+        validate_certs: "{{ pve_validate_certs | default(false) | bool }}"
         vmid: "{{ vmid }}"
         snapname: before-ansible-update
         state: absent
@@ -40,7 +40,7 @@
         api_user: "{{ pve_token_user }}"
         api_token_id: "{{ pve_token_id }}"
         api_token_secret: "{{ pve_secret }}"
-        validate_certs: false
+        validate_certs: "{{ pve_validate_certs | default(false) | bool }}"
         vmid: "{{ vmid }}"
         snapname: before-ansible-update
         description: "Before Ansible update"
