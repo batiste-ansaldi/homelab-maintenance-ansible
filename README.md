@@ -97,6 +97,15 @@ Thresholds (disk, backup age, scrub age...) are in `group_vars/all.example.yml`.
 `group_vars/` sits next to the playbooks on purpose: Ansible reads it whatever
 inventory your runner passes with `-i`.
 
+## Limitations
+
+- Debian-based LXC, Proxmox VE and Docker Compose only.
+- No automatic rollback: the snapshot is taken for you, restoring it is a manual step.
+- One rolling snapshot per container (the previous `before-ansible-update` is replaced).
+- Off-site backups are not checked by these playbooks.
+- Proxmox TLS verification is off by default (`pve_validate_certs`).
+- Tested with syntax checks, `ansible-lint` (production profile), `yamllint`, secret scanning and fake-data runs of the summary tables. Not covered by automated integration tests: always dry-run on your own infrastructure first.
+
 ## Documentation
 
 - [docs/design.md](docs/design.md): how the pieces fit together.
@@ -142,6 +151,10 @@ ZFS. Pensé pour [Semaphore](https://semaphoreui.com/), utilisable aussi en lign
 ### Démarrage rapide
 
 Les commandes sont identiques à celles de la section « Quick start » ci-dessus : copier `inventory/hosts.yml.example` et `group_vars/*.example.yml` sans le suffixe `.example`, puis `ansible-playbook ping.yml`, les rapports, enfin `update-lxc.yml --check --limit <machine>` avant toute mise à jour réelle. Ne saisissez jamais un vrai jeton sur un terminal partagé : utilisez les secrets de votre exécuteur.
+
+### Limites
+
+Debian, Proxmox VE et Docker Compose uniquement ; pas de retour arrière automatique (le snapshot est pris, la restauration reste manuelle) ; un seul snapshot « roulant » par conteneur ; copies hors site non contrôlées ; vérification TLS de Proxmox désactivée par défaut (`pve_validate_certs`) ; pas de tests d'intégration automatiques : faites toujours une simulation sur votre propre infrastructure.
 
 ### Documentation
 
