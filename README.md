@@ -111,6 +111,7 @@ inventory your runner passes with `-i`.
 ## Documentation
 
 - [docs/design.md](docs/design.md): how the pieces fit together.
+- [docs/ci.md](docs/ci.md): the checks (`yamllint`, `ansible-lint`, syntax, `gitleaks`) and how to run them.
 - [docs/semaphore.md](docs/semaphore.md): setting up the templates in Semaphore.
 - [docs/decisions/](docs/decisions/): why things are the way they are.
 
@@ -160,7 +161,7 @@ Debian, Proxmox VE et Docker Compose uniquement ; pas de retour arrière automat
 
 ### Documentation
 
-[docs/design.md](docs/design.md) (conception), [docs/semaphore.md](docs/semaphore.md) (modèles Semaphore), [docs/decisions/](docs/decisions/) (décisions).
+[docs/design.md](docs/design.md) (conception), [docs/semaphore.md](docs/semaphore.md) (modèles Semaphore), [docs/ci.md](docs/ci.md) (contrôles automatiques), [docs/decisions/](docs/decisions/) (décisions).
 
 ### Licence
 
