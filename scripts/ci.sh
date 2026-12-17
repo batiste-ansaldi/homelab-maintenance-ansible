@@ -4,7 +4,8 @@
 # Needs: pip install -r ci/requirements.txt, plus gitleaks on PATH (or SKIP_GITLEAKS=1).
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# readlink -f: also works when called through the .git/hooks/pre-push symlink
+root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 fail=0
 step() { printf '\n=== %s ===\n' "$1"; }
 need() { command -v "$1" >/dev/null || { echo "missing tool: $1 (pip install -r ci/requirements.txt)" >&2; exit 2; }; }
