@@ -61,12 +61,14 @@ ansible-playbook homelab-status.yml
 ansible-playbook check-backups.yml
 
 # 4. Dry run of an update, then the real thing on one host
-ansible-playbook update-lxc.yml --check --limit ct-proxy-01 \
-  -e pve_token_user=... -e pve_token_id=... -e pve_token_secret=...
+#    secrets.yml = pve_token_user / pve_token_id / pve_token_secret,
+#    an ansible-vault file kept OUTSIDE this repository
+ansible-playbook update-lxc.yml --check --diff --limit ct-proxy-01 -e @secrets.yml --ask-vault-pass
+ansible-playbook update-lxc.yml --limit ct-proxy-01 -e @secrets.yml --ask-vault-pass
 ```
 
-Never type a real token on a shared shell: pass it through your runner's
-secrets (Semaphore Environment, `ansible-vault`, environment variables).
+Never type a real token on the command line (it ends up in your shell history):
+use `ansible-vault` or your runner's secrets (Semaphore Environment).
 
 ## Variables you provide at run time
 
