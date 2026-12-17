@@ -1,0 +1,101 @@
+---
+# UPDATE HOSTS: Proxmox hosts, one at a time.
+# Reboots only if do_reboot=true AND the kernel changed.
+# autoremove is off by default: on a hypervisor, read apt-get -s autoremove first.
+# Run with --check first (dry run).
+- name: Update the Proxmox hosts
+  hosts: proxmox
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    do_reboot: false
+    do_autoremove: false
+  tasks:
+    - name: Free space on /
+      ansible.builtin.command: df --output=avail -B1 /
+      register: df_out
+      changed_when: false
+      check_mode: false
+
+    - name: Check free space
+      ansible.builtin.assert:
+        that: (df_out.stdout_lines[-1] | trim | int) > 2000000000
+        fail_msg: "Less than 2 GB free on /"
+        quiet: true
+
+    - name: LXC and VM running before the update
+      ansible.builtin.shell: |
+        set -o pipefail
+        (pct list; qm list) | awk '$2=="running" {print $1}' | sort -n
+      args:
+        executable: /bin/bash
+      register: running_before
+      changed_when: false
+      check_mode: false
+
+    - name: Full upgrade
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: full
+        autoremove: "{{ do_autoremove | bool }}"
+      register: upgrade
+
+    # In check mode the kernel is not installed: read it from the apt output
+    - name: New kernel in this update?
+      ansible.builtin.set_fact:
+        expected_kernel: "{{ upgrade.stdout | default('') | regex_findall('proxmox-kernel-[0-9][0-9.]*-[0-9]+-pve') | unique | list }}"
+
+    - name: Running kernel
+      ansible.builtin.command: uname -r
+      register: kernel_running
+      changed_when: false
+      check_mode: false
+
+    - name: Latest installed kernel
+      ansible.builtin.shell: |
+        set -o pipefail
+        ls /boot/vmlinuz-* | sed 's|/boot/vmlinuz-||' | sort -V | tail -1
+      args:
+        executable: /bin/bash
+      register: kernel_latest
+      changed_when: false
+      check_mode: false
+
+    - name: Failed services
+      ansible.builtin.command: systemctl list-units --state=failed --no-legend --plain  # noqa command-instead-of-module
+      register: failed_units
+      changed_when: false
+      check_mode: false
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "Running kernel {{ kernel_running.stdout }}, latest installed {{ kernel_latest.stdout }}"
+          - "{{ 'REBOOT REQUIRED' if kernel_running.stdout != kernel_latest.stdout
+               else ('REBOOT EXPECTED after the real update: ' ~ expected_kernel | join(', '))
+               if (ansible_check_mode and expected_kernel | length > 0)
+               else 'no reboot needed' }}"
+          - "Failed services: {{ failed_units.stdout_lines | map('split') | map('first') | list or 'none' }}"
+
+    - name: Reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+      when:
+        - do_reboot | bool
+        - kernel_running.stdout != kernel_latest.stdout
+
+    - name: Wait for the LXC and VM to come back
+      ansible.builtin.shell: |
+        set -o pipefail
+        (pct list; qm list) | awk '$2=="running" {print $1}' | sort -n
+      args:
+        executable: /bin/bash
+      register: running_after
+      until: running_after.stdout == running_before.stdout
+      retries: 30
+      delay: 10
+      changed_when: false
+      when:
+        - do_reboot | bool
+        - kernel_running.stdout != kernel_latest.stdout

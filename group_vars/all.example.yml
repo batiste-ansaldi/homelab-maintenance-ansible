@@ -1,0 +1,32 @@
+---
+# Host that carries the ZFS pools (snapshots before a Docker update)
+zfs_host: nas-a
+# Number of "before update" snapshots / dumps to keep
+keep_before_update: 2
+# Minimum free space on / before an update (bytes)
+min_free_space: 1000000000
+
+# PBS namespace (last level) -> inventory group of its LXC containers
+pbs_ns_groups:
+  nas: nas_lxc
+  pve-a: node_a_lxc
+  pve-b: node_b_lxc
+# Machines that are backed up but not in the Ansible inventory (vmid: name)
+pbs_names_outside_inventory:
+  pve-a:
+    "400": vm-firewall-01
+  pve-b:
+    "204": vm-siem-01
+    "205": ct-semaphore-01
+# Alert thresholds
+backup_max_age_hours: 30
+# Synced copies (namespaces from-*): the 04:xx sync can run before the day's
+# backup, so up to ~48 h of lag is normal.
+sync_max_age_hours: 54
+# PBS groups not to report, format "<namespace> <type>/<id>"
+pbs_ignored_groups: []
+sanoid_max_age_hours: 3
+scrub_max_age_days: 40
+pool_usage_max_pct: 80
+# Disks smaller than this are ignored by zfs-status.yml (e.g. a boot USB key)
+smart_min_size_bytes: 1000000000

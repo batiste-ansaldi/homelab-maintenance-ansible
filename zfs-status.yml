@@ -1,0 +1,74 @@
+---
+# ZFS STATUS: read-only, Proxmox hosts.
+# Pools: state, usage, fragmentation, last scrub, errors.
+# Disks: SMART (overall health + reallocated / pending / uncorrectable sectors).
+# UDMA_CRC (199) is shown but does not alert: cumulative counter (cabling).
+# Disks smaller than smart_min_size_bytes are ignored (e.g. a boot USB key).
+- name: Read ZFS and SMART
+  hosts: proxmox
+  become: true
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Pools and disks
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo "NOW $(date +%s)"
+        if command -v zpool >/dev/null; then
+          zpool list -H -o name,health,capacity,fragmentation,size | tr -d '%' | while IFS=$'\t' read -r p h cap frag size; do
+            scan=$(zpool status "$p" | sed -n 's/^ *scan: //p' | head -1)
+            when=$(printf '%s\n' "$scan" | sed -n 's/^scrub .* on //p')
+            ts=0; [ -n "$when" ] && ts=$(date -d "$when" +%s 2>/dev/null || echo 0)
+            err=$(zpool status "$p" | sed -n 's/^errors: //p')
+            printf 'P\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$h" "$cap" "$frag" "$size" "$ts" "$err"
+          done
+        fi
+        command -v smartctl >/dev/null || { echo "NOSMART"; exit 0; }
+        lsblk -dbno NAME,TYPE,SIZE | awk -v min={{ smart_min_size_bytes }} '$2=="disk" && $3 >= min && $1 !~ /^(zram|rbd|nbd|loop)/ {print $1}' | while read -r d; do
+          size=$(lsblk -dno SIZE "/dev/$d" | tr -d ' ')
+          out=$(smartctl -H -A -i "/dev/$d" 2>/dev/null)
+          echo "$out" | grep -q 'SMART support is: Unavailable\|Unknown USB bridge\|Please specify device type' && out=$(smartctl -d sat -H -A -i "/dev/$d" 2>/dev/null)
+          model=$(echo "$out" | sed -n 's/^\(Device Model\|Model Number\|Product\): *//p' | head -1)
+          health=$(echo "$out" | sed -n 's/.*overall-health self-assessment test result: //p; s/^SMART Health Status: //p' | head -1)
+          attr() { echo "$out" | awk -v id="$1" '$1==id {print $NF}' | head -1; }
+          printf 'D\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$d" "${model:-?}" "$size" "${health:-unavailable}" "$(attr 5)" "$(attr 197)" "$(attr 198)" "$(attr 199)"
+        done
+      args:
+        executable: /bin/bash
+      register: zfs_probe
+      changed_when: false
+      check_mode: false
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Pools and disks ("!!" = needs a look)
+      ansible.builtin.debug:
+        msg: "{{ table | trim | split('\n') }}"
+      vars:
+        table: |-
+          {% for h in groups['proxmox'] %}
+          {% set r = hostvars[h].zfs_probe | default({}) %}
+          {% if r.stdout_lines is not defined or r.failed | default(false) %}
+          !! {{ h }}: unreachable or probe failed
+          {% else %}
+          {% set now = r.stdout_lines[0].split(' ')[1] | int %}
+          == {{ h }}
+          {% for l in r.stdout_lines if l.startswith('P') %}
+          {% set c = l.split('\t') %}
+          {% set days = ((now - c[6] | int) / 86400) | round(0) | int if c[6] | int > 0 else none %}
+          {% set alert = c[2] != 'ONLINE' or c[3] | int >= pool_usage_max_pct or days is none or days > scrub_max_age_days or c[7] != 'No known data errors' %}
+          {{ '!!' if alert else 'ok' }} pool {{ c[1] }}: {{ c[2] }}, {{ c[3] }}% of {{ c[5] }}, frag {{ c[4] }}%, scrub {{ (days ~ ' d ago') if days is not none else 'never' }}, {{ c[7] }}
+          {% endfor %}
+          {% for l in r.stdout_lines if l.startswith('D') %}
+          {% set c = l.split('\t') %}
+          {% set bad = (c[5] | int(0)) + (c[6] | int(0)) + (c[7] | int(0)) %}
+          {% set alert = c[4] not in ['PASSED', 'OK'] or bad > 0 %}
+          {{ '!!' if alert else 'ok' }} disk {{ c[1] }} {{ c[2] }} {{ c[3] }}: SMART {{ c[4] }}, reallocated {{ c[5] or '-' }}, pending {{ c[6] or '-' }}, uncorrectable {{ c[7] or '-' }}, crc {{ c[8] or '-' }}
+          {% endfor %}
+          {% if 'NOSMART' in r.stdout_lines %}
+          !! {{ h }}: smartctl missing (package smartmontools)
+          {% endif %}
+          {% endif %}
+          {% endfor %}

@@ -1,0 +1,92 @@
+---
+# UPDATE LXC: Proxmox snapshot (unless pve_snapshot: false), then apt full-upgrade.
+# One LXC at a time. Reboots only if do_reboot=true and
+# /var/run/reboot-required exists. Run with --check first (dry run).
+- name: Checks and snapshot before the update
+  hosts: lxc_debian
+  gather_facts: false
+  serial: 1
+  vars:
+    pve_secret: "{{ lookup('ansible.builtin.vars', pve_secret_name | default('pve_token_secret')) }}"
+  tasks:
+    - name: Free space on /
+      ansible.builtin.command: df --output=avail -B1 /
+      register: df_out
+      changed_when: false
+      check_mode: false
+
+    - name: Check free space
+      ansible.builtin.assert:
+        that: (df_out.stdout_lines[-1] | trim | int) > (min_free_space | int)
+        fail_msg: "Less than {{ (min_free_space | int / 1e9) | round(1) }} GB free on /"
+        quiet: true
+
+    - name: Remove the previous before-update snapshot
+      community.proxmox.proxmox_snap:
+        api_host: "{{ pve_api_host }}"
+        api_user: "{{ pve_token_user }}"
+        api_token_id: "{{ pve_token_id }}"
+        api_token_secret: "{{ pve_secret }}"
+        validate_certs: false
+        vmid: "{{ vmid }}"
+        snapname: before-ansible-update
+        state: absent
+      delegate_to: localhost
+      when: pve_snapshot | default(true) | bool
+
+    - name: Create the before-update snapshot
+      community.proxmox.proxmox_snap:
+        api_host: "{{ pve_api_host }}"
+        api_user: "{{ pve_token_user }}"
+        api_token_id: "{{ pve_token_id }}"
+        api_token_secret: "{{ pve_secret }}"
+        validate_certs: false
+        vmid: "{{ vmid }}"
+        snapname: before-ansible-update
+        description: "Before Ansible update"
+        state: present
+      delegate_to: localhost
+      when: pve_snapshot | default(true) | bool
+
+- name: Full update of the Debian LXC containers
+  hosts: lxc_debian
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    do_reboot: false
+  tasks:
+    - name: Update package index and packages
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: full
+        autoremove: true
+      register: upgrade
+
+    - name: Updated packages
+      ansible.builtin.debug:
+        msg: "{{ upgrade.stdout_lines | default([]) | select('match', '^(Inst|Setting up) ') | list or ['none'] }}"
+
+    - name: Reboot requested by a package?
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+
+    - name: Failed services after the update
+      ansible.builtin.command: systemctl list-units --state=failed --no-legend --plain  # noqa command-instead-of-module
+      register: failed_units
+      changed_when: false
+      check_mode: false
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "Reboot: {{ 'ADVISED' if reboot_flag.stat.exists else 'not needed' }}"
+          - "Failed services: {{ failed_units.stdout_lines | map('split') | map('first') | list or 'none' }}"
+
+    - name: Reboot the LXC
+      ansible.builtin.reboot:
+        reboot_timeout: 300
+      when:
+        - do_reboot | bool
+        - reboot_flag.stat.exists

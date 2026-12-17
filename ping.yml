@@ -1,0 +1,25 @@
+---
+# Connection test: SSH + sudo + OS version. Read-only.
+- name: Connection test
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Ping
+      ansible.builtin.ping:
+
+    - name: Test sudo
+      ansible.builtin.command: whoami
+      become: true
+      register: whoami
+      changed_when: false
+      failed_when: whoami.stdout != 'root'
+
+    - name: Read OS release
+      ansible.builtin.command: grep -E '^PRETTY_NAME=' /etc/os-release
+      register: os_release
+      changed_when: false
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: sudo OK, {{ os_release.stdout | regex_replace('^PRETTY_NAME=\"?(.*?)\"?$', '\\1') }}"

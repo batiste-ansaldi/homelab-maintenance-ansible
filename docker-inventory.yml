@@ -1,0 +1,26 @@
+---
+# Docker inventory: containers, images, state and compose directory. Read-only.
+- name: Docker inventory (read-only)
+  hosts: lxc_debian
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Containers, images and compose directory
+      ansible.builtin.shell: |
+        set -o pipefail
+        command -v docker >/dev/null || { echo "no docker"; exit 0; }
+        docker --version
+        {% raw %}
+        for c in $(docker ps -aq); do
+          docker inspect -f '{{.Name}} | {{.Config.Image}} | {{.State.Status}} | {{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$c"
+        done
+        {% endraw %}
+      args:
+        executable: /bin/bash
+      register: docker_state
+      changed_when: false
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        var: docker_state.stdout_lines

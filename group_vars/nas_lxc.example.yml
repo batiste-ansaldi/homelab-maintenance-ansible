@@ -1,0 +1,5 @@
+---
+pve_api_host: 192.0.2.28
+# Bind mounts everywhere on the NAS: Proxmox refuses snapshots.
+# Safety net: PBS and sanoid.
+pve_snapshot: false

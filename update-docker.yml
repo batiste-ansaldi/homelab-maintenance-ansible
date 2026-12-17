@@ -1,0 +1,163 @@
+---
+# UPDATE DOCKER: docker compose pull, then recreate only if an image changed.
+# - Check mode (--check): pulls images and reports whether something is new,
+#   without dump, snapshot or recreation. Works on every host.
+# - Real run: --limit is mandatory (one host only). Before recreating:
+#     db_dump: true               -> PostgreSQL dump of the app database
+#     zfs_snapshot_dataset: <ds>  -> ZFS snapshot on the NAS (zfs_host)
+# The dump reads DB_USERNAME and DB_DATABASE_NAME from the compose .env file.
+- name: Update Docker containers (compose)
+  hosts: docker_hosts
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    db_dump_dir: /srv/backups/before-update
+    db_container: app_postgres
+  tasks:
+    - name: Require a single host through --limit (except in check mode)
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit != 'all'
+        fail_msg: "Set the Limit field of the template (one host at a time)"
+        quiet: true
+      when: not ansible_check_mode
+      delegate_to: localhost
+      become: false
+
+    - name: Timestamp
+      ansible.builtin.set_fact:
+        timestamp: "{{ now(fmt='%Y%m%d-%H%M') }}"
+
+    # Compare the images of the RUNNING containers with the compose images
+    # after the pull: a dry run (or a manual pull) that already downloaded
+    # the image does not hide the update still to apply.
+    - name: Images of the running containers
+      ansible.builtin.shell: |
+        set -o pipefail
+        {% raw %}
+        docker compose ps -aq | xargs -r docker inspect -f '{{.Image}}' | sort -u
+        {% endraw %}
+      args:
+        chdir: "{{ compose_dir }}"
+        executable: /bin/bash
+      register: ids_before
+      changed_when: false
+      check_mode: false
+
+    - name: Pull the new images
+      ansible.builtin.command:
+        cmd: docker compose pull --quiet
+        chdir: "{{ compose_dir }}"
+      changed_when: false
+      check_mode: false
+
+    - name: Compose images after the pull
+      ansible.builtin.shell: |
+        set -o pipefail
+        {% raw %}
+        for i in $(docker compose config --images); do docker image inspect -f '{{.Id}}' "$i" 2>/dev/null; done | sort -u
+        {% endraw %}
+      args:
+        chdir: "{{ compose_dir }}"
+        executable: /bin/bash
+      register: ids_after
+      changed_when: false
+      check_mode: false
+
+    - name: New image?
+      ansible.builtin.set_fact:
+        new_image: "{{ ids_after.stdout != ids_before.stdout }}"
+
+    - name: Pull result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ 'NEW IMAGE AVAILABLE' if new_image else 'already up to date' }}"
+
+    # ----- Safety nets, only when there is something to apply -----
+    - name: Database dump
+      ansible.builtin.shell: |
+        set -euo pipefail
+        user=$(sed -n 's/^DB_USERNAME=//p' .env | tr -d '"' | head -1)
+        db=$(sed -n 's/^DB_DATABASE_NAME=//p' .env | tr -d '"' | head -1)
+        test -n "$user" && test -n "$db"
+        mkdir -p {{ db_dump_dir }}
+        dest={{ db_dump_dir }}/before-ansible-update-{{ timestamp }}.sql.gz
+        docker exec {{ db_container }} pg_dump --clean --if-exists --dbname="$db" --username="$user" | gzip > "$dest"
+        gzip -t "$dest"
+        test "$(stat -c%s "$dest")" -gt 100000
+        ls -1t {{ db_dump_dir }}/before-ansible-update-*.sql.gz | tail -n +{{ keep_before_update | int + 1 }} | xargs -r rm -f
+        ls -lh {{ db_dump_dir }}
+      args:
+        chdir: "{{ compose_dir }}"
+        executable: /bin/bash
+      register: dump
+      changed_when: true
+      when:
+        - new_image | bool
+        - db_dump | default(false) | bool
+
+    - name: Dump result
+      ansible.builtin.debug:
+        var: dump.stdout_lines
+      when: dump is not skipped
+
+    - name: ZFS snapshot before recreation
+      ansible.builtin.command: zfs snapshot {{ zfs_snapshot_dataset }}@before-docker-update-{{ timestamp }}
+      delegate_to: "{{ zfs_host }}"
+      changed_when: true
+      when:
+        - new_image | bool
+        - zfs_snapshot_dataset is defined
+
+    - name: Keep only the latest before-docker-update snapshots
+      ansible.builtin.shell: |
+        set -o pipefail
+        zfs list -H -t snapshot -d 1 -o name -s creation {{ zfs_snapshot_dataset }} \
+          | grep -E '^{{ zfs_snapshot_dataset }}@before-docker-update-[0-9]{8}-[0-9]{4}$' \
+          | head -n -{{ keep_before_update | int }} \
+          | xargs -r -n1 zfs destroy -v
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ zfs_host }}"
+      register: zfs_cleanup
+      changed_when: zfs_cleanup.stdout | length > 0
+      when:
+        - new_image | bool
+        - zfs_snapshot_dataset is defined
+
+    # ----- Apply -----
+    - name: Recreate the containers whose image changed
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ compose_dir }}"
+      changed_when: true
+      when: new_image | bool
+
+    - name: Check that every service is running
+      ansible.builtin.shell: |
+        set -o pipefail
+        test "$(docker compose ps --status running -q | wc -l)" -eq "$(docker compose config --services | wc -l)"
+      args:
+        chdir: "{{ compose_dir }}"
+        executable: /bin/bash
+      register: running_ok
+      until: running_ok.rc == 0
+      retries: 12
+      delay: 10
+      changed_when: false
+      when:
+        - new_image | bool
+        - not ansible_check_mode
+
+    - name: Images in use
+      ansible.builtin.command:
+        cmd: docker compose images
+        chdir: "{{ compose_dir }}"
+      register: images_after
+      changed_when: false
+      check_mode: false
+
+    - name: Summary
+      ansible.builtin.debug:
+        var: images_after.stdout_lines

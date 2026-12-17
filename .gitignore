@@ -1,0 +1,8 @@
+# Real inventory and variables stay out of the repository: copy the *.example files
+inventory/hosts.yml
+group_vars/*.yml
+!group_vars/*.example.yml
+*.bak-*
+*.retry
+.vault*
+*.log

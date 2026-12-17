@@ -1,0 +1,11 @@
+---
+extends: default
+rules:
+  # Jinja summary tables and shell one-liners are long by nature
+  line-length:
+    max: 220
+    allow-non-breakable-words: true
+  truthy:
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1

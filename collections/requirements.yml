@@ -1,0 +1,7 @@
+---
+collections:
+  # Branch 1.x on purpose: 2.x needs proxmoxer >= 2.3, while Debian 13
+  # (python3-proxmoxer) ships 2.2.0. Move to 2.x once the Debian package catches up.
+  # Replaces community.general.proxmox_snap (removed from community.general 15.0.0).
+  - name: community.proxmox
+    version: ">=1.6.0,<2.0.0"

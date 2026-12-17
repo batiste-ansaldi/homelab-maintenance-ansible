@@ -1,0 +1,79 @@
+---
+# Example inventory. Copy to inventory/hosts.yml and adapt. Spaces only, never tabs.
+# Addresses use 192.0.2.0/24 (RFC 5737, reserved for documentation).
+# Per-node Proxmox variables live in group_vars/ (next to the playbooks, so they
+# are read whatever the inventory type used by Semaphore).
+all:
+  vars:
+    ansible_user: ansible
+  children:
+    # ----- LXC containers, grouped by the Proxmox node that runs them -----
+    node_a_lxc:
+      hosts:
+        ct-proxy-01:
+          ansible_host: 192.0.2.11
+          vmid: 101
+        ct-dns-01:
+          ansible_host: 192.0.2.12
+          vmid: 102
+        ct-monitoring-01:
+          ansible_host: 192.0.2.13
+          vmid: 103
+          pve_snapshot: false # raw disk on local storage: no snapshot possible
+        ct-pbs-a:
+          ansible_host: 192.0.2.14
+          vmid: 104
+    node_b_lxc:
+      hosts:
+        ct-git-01:
+          ansible_host: 192.0.2.21
+          vmid: 101
+        ct-search-01:
+          ansible_host: 192.0.2.22
+          vmid: 102
+        ct-pbs-b:
+          ansible_host: 192.0.2.23
+          vmid: 103
+    nas_lxc:
+      # All use bind mounts: no Proxmox snapshot (group_vars/nas_lxc.yml)
+      hosts:
+        ct-media-01:
+          ansible_host: 192.0.2.31
+          vmid: 101
+        ct-photos-01:
+          ansible_host: 192.0.2.32
+          vmid: 102
+    lxc_debian:
+      children:
+        node_a_lxc:
+        node_b_lxc:
+        nas_lxc:
+    proxmox:
+      # node B is left out on purpose: it hosts the Semaphore runner (update it by hand)
+      hosts:
+        nas-a:
+          ansible_host: 192.0.2.28
+          # ZFS pools watched by sanoid (check-backups.yml)
+          sanoid_pools: [tank]
+        pve-a:
+          ansible_host: 192.0.2.26
+    pbs:
+      hosts:
+        ct-pbs-a:
+          pbs_datastore: /mnt/datastore/pbs-data-a
+        ct-pbs-b:
+          pbs_datastore: /mnt/datastore/pbs-data-b
+    docker_hosts:
+      hosts:
+        ct-media-01:
+          compose_dir: /opt/media
+          # ZFS snapshot of the app config on the NAS before recreating containers
+          zfs_snapshot_dataset: tank/appdata
+        ct-photos-01:
+          compose_dir: /opt/photos
+          # PostgreSQL dump before recreating containers
+          db_dump: true
+        ct-git-01:
+          compose_dir: /opt/git
+        ct-search-01:
+          compose_dir: /opt/search

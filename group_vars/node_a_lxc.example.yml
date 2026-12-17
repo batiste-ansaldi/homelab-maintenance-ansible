@@ -1,0 +1,4 @@
+---
+pve_api_host: 192.0.2.26
+# Name of the variable that holds this node's API token secret (provided by Semaphore)
+pve_secret_name: pve_secret_node_a

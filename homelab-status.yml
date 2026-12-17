@@ -1,0 +1,67 @@
+---
+# HOMELAB STATUS: read-only control tower for every LXC and host.
+# Per machine: / disk usage, pending updates, reboot requested, failed
+# services, uptime. Summary table at the end.
+# An unreachable machine does not stop the run: it shows up in the summary.
+- name: Collect status per machine
+  hosts: lxc_debian:proxmox
+  become: true
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Collect
+      ansible.builtin.shell: |
+        set -o pipefail
+        disk=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+        pending=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep -c '^Inst ')
+        security=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep '^Inst ' | grep -ci 'security')
+        if [ -f /var/run/reboot-required ]; then reboot=yes; else reboot=no; fi
+        if command -v pveversion >/dev/null; then
+          cur=$(uname -r)
+          last=$(ls /boot/vmlinuz-* 2>/dev/null | sed 's|/boot/vmlinuz-||' | sort -V | tail -1)
+          [ -n "$last" ] && [ "$cur" != "$last" ] && reboot="yes (kernel $last)"
+        fi
+        # known harmless failed services: ignored_failed_services (group_vars)
+        ign=" {{ ignored_failed_services | default([]) | join(' ') }} "
+        failed=$(systemctl list-units --state=failed --no-legend --plain | awk '{print $1}' \
+          | while read -r u; do case "$ign" in *" $u "*) ;; *) echo "$u";; esac; done | paste -sd, -)
+        up=$(uptime -p | sed 's/^up //')
+        printf '%s\n' "$disk" "$pending" "$security" "$reboot" "${failed:-none}" "$up"
+      args:
+        executable: /bin/bash
+      register: probe
+      changed_when: false
+      check_mode: false
+
+    - name: Format
+      ansible.builtin.set_fact:
+        status:
+          disk: "{{ probe.stdout_lines[0] | int }}"
+          pending: "{{ probe.stdout_lines[1] | int }}"
+          security: "{{ probe.stdout_lines[2] | int }}"
+          reboot: "{{ probe.stdout_lines[3] }}"
+          failed: "{{ probe.stdout_lines[4] }}"
+          uptime: "{{ probe.stdout_lines[5] }}"
+      when: probe.stdout_lines is defined and probe.stdout_lines | length == 6
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    disk_threshold: 80
+    machines: "{{ groups['lxc_debian'] + groups['proxmox'] }}"
+  tasks:
+    - name: Table ("!!" = needs a look)
+      ansible.builtin.debug:
+        msg: "{{ table | trim | split('\n') }}"
+      vars:
+        table: |-
+          {% for h in machines %}
+          {% set e = hostvars[h].status | default(none) %}
+          {% if e is none %}
+          !! {{ h }}: unreachable or incomplete report
+          {% else %}
+          {% set alert = (e.disk | int >= disk_threshold) or (e.reboot != 'no') or (e.failed != 'none') or (e.security | int > 0) %}
+          {{ '!!' if alert else 'ok' }} {{ h }} | disk {{ e.disk }}% | pending {{ e.pending }} (security {{ e.security }}) | reboot {{ e.reboot }} | failed {{ e.failed }} | up {{ e.uptime }}
+          {% endif %}
+          {% endfor %}

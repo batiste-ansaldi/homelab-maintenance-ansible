@@ -1,0 +1,6 @@
+---
+# No ZFS inside an unprivileged LXC: these units fail, harmlessly.
+ignored_failed_services:
+  - zfs-mount.service
+  - zfs-share.service
+  - zfs-zed.service
